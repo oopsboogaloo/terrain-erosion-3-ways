@@ -38,6 +38,9 @@ uv run globerode run worlds/mini/world.toml
 
 # 4. Render the globe (needs the blender extra)
 uv run globerode render runs/<timestamp>-mini_earth --size 1024 --lon 20 --lat 20
+
+# 5. Change the colours without rerunning erosion (seconds)
+uv run globerode recolour runs/<timestamp>-mini_earth --config worlds/mini/world.toml
 ```
 
 Every command prints one JSON object on stdout; progress goes to stderr.
@@ -125,6 +128,65 @@ overridden on the command line, e.g. `--set erode.k=1e-6 --set prep.sigma_km=150
 | `erode.river_threshold_km2` | 50 000 | Catchment area that counts as a river in the mask. |
 | `ocean.shelf_width_km`, `shelf_depth_m` | 80, −130 | Continental shelf. |
 | `blender.exaggeration` | 20 | Vertical exaggeration in the Blender scene. |
+| `texture.enabled`, `texture.curvature_km` | true, [10, 40] | Colour and material maps; scales of the curvature maps. |
+| `texture.rules` | 10 starter rules | Colour rules, see below. |
+
+### Colour rules
+
+The colour map is built from rules applied in order, each blended over the
+one before. The defaults give sea by depth, ground by height, greener wet
+valleys, sandy sediment and beaches, rock on steep slopes, darker valley
+floors, lighter ridges, rivers, and snow above a line that falls toward the
+poles. To change the look, put your own list in the world config (it
+replaces the whole default list):
+
+```toml
+[[texture.rules]]
+name = "sea"
+on = "sea"                       # "land" (default), "sea" or "all"
+gradient = { by = "height", stops = [[-6000, "#0e2a5c"], [0, "#6fb0cc"]] }
+material = "water"               # optional: paints this material in the splat maps
+roughness = 0.25                 # optional: sets the roughness map here
+
+[[texture.rules]]
+name = "ground"
+gradient = { by = "height", stops = [[0, "#5c7f46"], [2500, "#9c8560"], [6000, "#86807a"]] }
+material = "vegetation"
+
+[[texture.rules]]
+name = "rock"
+colour = "#77695c"
+where = [{ map = "slope", ramp = [2.5, 6] }]    # weight 0 at 2.5 degrees, 1 at 6 and above
+strength = 0.85
+material = "rock"
+
+[[texture.rules]]
+name = "snow"
+colour = "#f3f5f7"
+# 0 below 5000 m, 1 above 6000 m; both drop 72 m per degree of latitude from the equator
+where = [{ map = "height", ramp = [5000, 6000], lat_shift = -72 }]
+material = "snow"
+```
+
+Several `where` entries multiply. A ramp written high-to-low (`[120, 30]`)
+is 1 below 30 and 0 above 120. Maps a rule can read:
+
+| Map | Unit | Meaning |
+|---|---|---|
+| `height` | m | Elevation (negative in the sea). |
+| `slope` | degrees | Steepness at cell scale (about 5 km at 8K, so values are gentle: 6° is steep). |
+| `aspect` | degrees | Compass direction the slope faces (0 = north, 90 = east). |
+| `curvature_10km`, `curvature_40km` | m | Height above the local average at that scale: negative in valleys, positive on ridges. |
+| `flow` | 0–1 | Drainage, as `mask_flow.png`. |
+| `rivers` | 0 or 1 | Major rivers, as `mask_rivers.png`. |
+| `erosion` | m | Depth removed. |
+| `deposition` | m | Sediment laid down. |
+| `coast_distance` | km | Distance from the coast (negative in the sea). |
+| `latitude`, `abs_latitude` | degrees | −90…90, and 0…90 from the equator. |
+
+`globerode recolour RUN --config world.toml` applies edited rules to a
+finished run in seconds; `--set texture.roughness=0.7` style overrides work
+too. `texture.curvature_km` needs a new run.
 
 ## Outputs
 
@@ -135,8 +197,11 @@ Each run writes a folder `runs/<timestamp>-<name>/`:
 | `outputs/height_m.exr` | Height in metres, float32, equirect. |
 | `outputs/height16.png` | 16-bit height, mapped by `output.png_range_m` (in `metadata.json`). |
 | `outputs/mask_land.png` | Land mask (exactly the painted coastline). |
-| `outputs/mask_flow.png`, `mask_rivers.png`, `mask_erosion.png` | Drainage (log area), major rivers, depth eroded. |
-| `previews/` | Hillshaded map, 6 globe views, close-ups of both poles, the 180° seam and a cube corner, mask overlay, curve and histogram charts. |
+| `outputs/mask_flow.png`, `mask_rivers.png`, `mask_erosion.png`, `mask_deposition.png` | Drainage (log area), major rivers, depth eroded, sediment laid down. |
+| `outputs/colour.png` | Colour map (8-bit sRGB) baked from the colour rules. |
+| `outputs/roughness.png`, `splat_1.png`, `splat_2.png` | Roughness, and material coverage: three materials per file in R, G, B (listed in `metadata.json`). |
+| `outputs/slope.png`, `aspect.png`, `curvature_10km.png`, `curvature_40km.png`, `coast_distance.exr` | Terrain attribute maps for your own shading (value ranges in `metadata.json`). |
+| `previews/` | Hillshaded map, 6 globe views, close-ups of both poles, the 180° seam and a cube corner, mask overlay, the colour map (flat and on 6 globes), curve and histogram charts. |
 | `report.md`, `report.json` | Quality checks (see below) and metrics. |
 | `blender_globe.py` | Self-contained Blender 5 scene script for this run. |
 | `metadata.json`, `config.resolved.toml`, `log.jsonl`, `state.npz` | Run details; `state.npz` lets `globerode report` rerun. |
@@ -149,8 +214,10 @@ branching ratio (these warn).
 ## Blender
 
 `blender_globe.py` builds a globe with true displacement from the EXR
-(Cycles adaptive subdivision), a height colour ramp with rivers, the sea
+(Cycles adaptive subdivision), the run's colour and roughness maps, the sea
 (the same surface held at sea level), a sun and an orthographic camera.
+For your own materials, mix them with the splat maps or drive shader nodes
+from the attribute maps.
 
 ```sh
 blender -b -P runs/<run>/blender_globe.py -- --render globe.png --size 2048 --samples 64
