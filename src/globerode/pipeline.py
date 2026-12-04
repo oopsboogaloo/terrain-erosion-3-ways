@@ -43,8 +43,12 @@ from globerode.texture import TextureOutputs, write_textures
 # routing heap and float64 heights); DESIGN §4's 45 B/cell was too low.
 # The varied-terrain fields (D26) raised the 8K peak to 4.8 GB: 165 B/cell (D29);
 # deposition (D30) to 5.0 GB: 175 B/cell; strata (D33) to 5.25 GB measured, plus
-# 8 B/cell for the carried uplift total: 195 B/cell.
-BYTES_PER_CELL = 195
+# 8 B/cell for the carried uplift total: 195 B/cell. Deposition tracking adds a
+# float64 per cell: 8K with textures peaked at 5.65 GB (M8): 205 B/cell.
+BYTES_PER_CELL = 205
+# Texture files, uncompressed upper bound: five 16-bit attribute maps, coast distance
+# (float32), colour (3), roughness (1) and two splat maps (6).
+TEXTURE_DISK_BYTES_PER_PIXEL = 5 * 2 + 4 + 3 + 1 + 6
 BYTES_PER_OUTPUT_PIXEL = 4 + 4 + 2 + 2 + 8  # height f32, relock f32, classes, uint16, temp
 
 
@@ -95,6 +99,8 @@ def estimate(cfg: Config) -> dict[str, Any]:
     mem = cells * BYTES_PER_CELL + pixels * BYTES_PER_OUTPUT_PIXEL
     disk = pixels * (4 * ("exr32" in cfg.output.formats) + 4 * ("tiff32" in cfg.output.formats))
     disk += pixels * 2 * sum(f in cfg.output.formats for f in ("png16", "tiff16"))
+    if cfg.texture.enabled:
+        disk += pixels * TEXTURE_DISK_BYTES_PER_PIXEL
     return {
         "n": n,
         "cells": cells,
