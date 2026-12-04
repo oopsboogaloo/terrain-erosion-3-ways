@@ -11,8 +11,9 @@ so it runs in any Blender 5.0+:
 Without --render it only builds the scene (and saves it with --save).
 
 Scene: a radius-1 UV sphere displaced by the height EXR (Cycles adaptive
-subdivision for renders, a Displace modifier for the viewport), a
-hypsometric colour ramp with rivers, sea at sea level (same surface), a sun and a camera.
+subdivision for renders, a Displace modifier for the viewport), the run's
+baked colour and roughness maps (or, without them, a hypsometric colour ramp
+with rivers), sea at sea level (same surface), a sun and a camera.
 """
 
 import json
@@ -126,6 +127,23 @@ def _land_material(s):
     disp.inputs["Scale"].default_value = s["exaggeration"] / s["radius_m"]
     links.new(above.outputs[0], disp.inputs["Height"])
     links.new(disp.outputs[0], out.inputs["Displacement"])
+
+    if s.get("colour_png"):
+        # Baked colour map from the texture rules (sea and rivers included).
+        col = nodes.new("ShaderNodeTexImage")
+        col.image = _image(_path(s["colour_png"]), "sRGB")
+        col.interpolation = "Cubic"
+        col.extension = "REPEAT"
+        links.new(uv, col.inputs["Vector"])
+        links.new(col.outputs["Color"], bsdf.inputs["Base Color"])
+        if s.get("roughness_png"):
+            rgh = nodes.new("ShaderNodeTexImage")
+            rgh.image = _image(_path(s["roughness_png"]))
+            rgh.interpolation = "Linear"
+            rgh.extension = "REPEAT"
+            links.new(uv, rgh.inputs["Vector"])
+            links.new(rgh.outputs["Color"], bsdf.inputs["Roughness"])
+        return mat, tex.image
 
     rng = nodes.new("ShaderNodeMapRange")
     rng.inputs["From Min"].default_value = 0.0

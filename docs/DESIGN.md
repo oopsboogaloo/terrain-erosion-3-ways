@@ -51,6 +51,10 @@ src/globerode/
     diffusion.py          hillslope diffusion
   ocean.py                painted depth + shelf ramp
   export.py               EXR / PNG16 / TIFF writers, coast re-lock, masks
+  texture/
+    __init__.py           texture stage: attribute, colour, roughness, splat maps; recolour
+    attributes.py         slope, aspect, curvature on the cube sphere
+    colour.py             colour rules
   report/
     metrics.py            coast match, drainage, seams, Hack, Horton, etc.
     previews.py           hillshade, globe views, close-ups
@@ -463,6 +467,65 @@ Uniform parameters make every slope erode the same way, which reads as
 - `previews/`: §12.2. `metadata.json`: resolved config, ranges, timings,
   versions, seed, git commit.
 
+### 9.4 Texture maps (v2, spec §12.2) **[D36–D40]**
+
+A `texture` stage after export. Attribute maps are computed on the cube
+sphere (cells of nearly equal size, so nothing changes with latitude),
+resampled to equirect like the height, and the colour rules then run on the
+output grid, where the land mask is the re-locked coast.
+
+**Attributes** (`texture/attributes.py`). The surface is the land height
+with the sea flat at 0 m, so coastal slopes describe what is visible.
+
+- *Gradient*: least-squares plane through each cell's 8 neighbours in its
+  tangent plane, stored as a 3D vector. The three components are resampled
+  to equirect and slope = atan |g| and aspect (compass bearing the slope
+  faces) are taken per pixel. Angles are never interpolated, and a 3D vector
+  has no singularity at the poles.
+- *Curvature* at scale L (`texture.curvature_km`, default 10 and 40 km):
+  height minus its Gaussian mean of width L, in metres. Negative = valley,
+  positive = ridge; for a smooth surface it is −(L²/2)·∇²h. The mean is a
+  direct weighted sum with great-circle distances and cell areas over a
+  window of 3 sigma, on halo-padded faces [D38]. Wide scales run on a
+  block-averaged grid with ≥ 1.5 cells per sigma and are upsampled. A scale
+  below 1.5 cells is measured at 1.5 cells and scaled by (L / measured)².
+  Limit: L ≤ 1/10 of a cube face (1 000 km on Earth).
+- *Deposition*: the stream-power step adds up net deposition (where a cell
+  ends a step above its uplifted height) at the final cascade level [D39].
+- *Coast distance* (km, signed like the exported coast), plus the existing
+  flow, rivers and erosion maps, height and latitude. The distance field is
+  capped at the furthest any stage needs; the furthest value a rule reads
+  now counts toward that cap, and the cap is in `metadata.json`.
+
+**Colour rules** (`texture/colour.py`, `[[texture.rules]]`). Applied in
+order. Each rule has a `colour` or a `gradient` (colour looked up from a
+map), and a weight = `strength` × the product of its `where` ramps. A ramp
+`{ map, ramp = [a, b] }` is a smoothstep from 0 at a to 1 at b (a > b
+falls); `lat_shift` moves both ends per degree of latitude from the equator
+(a snow line that drops toward the poles). `on` = land (default), sea or
+all. Blending is in linear light:
+
+    colour = colour·(1 − w) + rule_colour·w
+
+- A rule with a `roughness` blends it the same way → `roughness.png`.
+- A rule with a `material` takes w of every material's coverage and gives
+  it to its own, so coverages sum to 1 wherever a material rule has applied
+  at full weight (start with base rules for sea and land) → `splat_N.png`, three materials
+  per file in R, G, B [D37]. `metadata.json` says which channel is which.
+- A rule that reads a map the run doesn't have (flow without erosion) is
+  skipped and listed in `metadata.json`.
+- Rows are processed in blocks of 256 to bound temporary memory.
+
+**Files**: `slope.png` (16-bit, 0–90°), `aspect.png` (16-bit, 0–360°),
+`curvature_<L>km.png` (16-bit, 0.5 = flat; range in `metadata.json`),
+`mask_deposition.png` (16-bit; maximum in `metadata.json`),
+`coast_distance.exr` (km), `colour.png` (8-bit sRGB), `roughness.png`
+(8-bit), `splat_N.png` (8-bit RGB).
+
+**Recolour** (`globerode recolour RUN`): rebuilds the rule maps from those
+files and re-runs only the rules, so colours can be tuned in seconds without
+a new erosion run [D40].
+
 ## 10. Run directory
 
 ```
@@ -488,6 +551,7 @@ globerode run CONFIG [--preview] [--set k=v ...] [--name NAME]
 globerode report RUN_DIR             # recompute report on an existing run
 globerode compare RUN_A RUN_B        # side-by-side metrics + images
 globerode render RUN_DIR [--size 1024] [--samples 32]   # headless Blender
+globerode recolour RUN_DIR [--config CONFIG] [--set k=v ...]   # colour rules only (§9.4)
 globerode testworld NAME OUT_DIR     # write a synthetic input + config
 globerode estimate CONFIG            # memory/disk/time estimate only
 ```
@@ -528,6 +592,8 @@ All 8-bit PNG, small enough to view (≤ 1024 px):
   `closeup_cubecorner.png`: the areas most likely to show grid problems.
 - `masks_overlay.png`: rivers in blue, erosion in red over the hillshade.
 - `curve.png`, `hist.png`.
+- `colour_equirect.png`, `colour_globe_*.png`: the baked colour map with
+  hillshading (when the texture stage ran).
 
 ### 12.3 Blender (`blender/globe_script.py`)
 
@@ -537,7 +603,9 @@ All 8-bit PNG, small enough to view (≤ 1024 px):
   (`python blender_globe.py`), or sent by Claude through the Blender MCP.
 - It builds what the spec §12.1 describes: a UV sphere, adaptive
   subdivision, a displacement material from `height_m.exr`, exaggeration
-  from config, a height colour ramp, sea drawn on the same surface at sea level (D35), sun and camera.
+  from config, the baked `colour.png` and `roughness.png` as base colour and
+  roughness (or, without them, a height colour ramp with rivers), sea drawn
+  on the same surface at sea level (D35), sun and camera.
 - `globerode render` runs it headless through `bpy` (optional extra
   `globerode[blender]`). Cycles CPU, low samples. It writes `render.png`.
 - Test: render a 256 px image of a test world. Check it isn't blank, the

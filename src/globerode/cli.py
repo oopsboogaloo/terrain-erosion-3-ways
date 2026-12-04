@@ -21,7 +21,7 @@ from globerode import __version__
 from globerode.blender import render
 from globerode.config import ConfigError, load_config
 from globerode.pipeline import ResourceError, estimate, make_run_dir, run
-from globerode.report.tools import compare_runs, rerun_report
+from globerode.report.tools import compare_runs, recolour_run, rerun_report
 from globerode.testworlds import WORLDS, write_world
 
 EXIT_OK, EXIT_QUALITY, EXIT_CONFIG, EXIT_RESOURCES, EXIT_INTERNAL = 0, 1, 2, 3, 4
@@ -55,6 +55,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rep = sub.add_parser("report", help="recompute the report of an existing run")
     p_rep.add_argument("run_dir", type=Path)
+
+    p_col = sub.add_parser("recolour", help="re-run only the colour rules of an existing run")
+    p_col.add_argument("run_dir", type=Path)
+    p_col.add_argument("--config", type=Path, help="take [texture] from this world config")
+    p_col.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
 
     p_cmp = sub.add_parser("compare", help="compare two runs (metrics + side-by-side image)")
     p_cmp.add_argument("run_a", type=Path)
@@ -124,6 +129,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     exaggeration=args.exaggeration,
                 )
             )
+            return EXIT_OK
+        if args.command == "recolour":
+            _emit(recolour_run(args.run_dir, args.config, args.overrides))
             return EXIT_OK
         if args.command == "compare":
             _emit(compare_runs(args.run_a, args.run_b, args.out))

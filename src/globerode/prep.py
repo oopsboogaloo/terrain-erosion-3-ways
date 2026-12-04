@@ -19,8 +19,9 @@ from globerode.smooth import coast_ramp, gaussian_smooth
 
 
 def coast_distance_cap_m(cfg: Config) -> float:
-    """Furthest distance from the coast any stage needs."""
+    """Furthest distance from the coast any stage needs (texture rules included)."""
     km = max(
+        cfg.texture.coast_distance_reach_km() if cfg.texture.enabled else 0.0,
         cfg.prep.coast_ramp_km,
         3.0 * cfg.prep.sigma_km,
         3.0 * cfg.ocean.sigma_km,

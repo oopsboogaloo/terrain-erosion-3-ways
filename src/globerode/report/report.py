@@ -145,6 +145,7 @@ def write_previews(
     rivers_eq: np.ndarray | None,
     erosion_eq: np.ndarray | None,
     cfg: Config,
+    colour_eq: np.ndarray | None = None,
 ) -> list[Path]:
     prev_dir.mkdir(parents=True, exist_ok=True)
     r = cfg.radius_m
@@ -156,6 +157,8 @@ def write_previews(
                 prev_dir / "masks_overlay.png", height_eq, rivers_eq, erosion_eq, r
             )
         )
+    if colour_eq is not None:
+        paths += P.write_colour_previews(prev_dir, colour_eq, height_eq, r)
     paths.append(
         P.write_curve_chart(
             prev_dir / "curve.png", list(cfg.prep.curve), HeightCurve(cfg.prep.curve)

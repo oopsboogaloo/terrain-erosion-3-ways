@@ -154,3 +154,37 @@ def test_deposition_needs_two_passes() -> None:
     with pytest.raises(ValueError, match="2 passes"):
         step(1.0, passes=1)
     assert not np.allclose(step(1.0)[land], step(0.0)[land])  # deposition applies
+
+
+def test_net_deposition_is_recorded_only_with_deposition_on_land() -> None:
+    grid, h0, land = _cap(24, seed=2)
+    h0 = np.where(land, 200.0 + 2000.0 * np.random.default_rng(2).random(grid.ncells), -3000.0)
+    up = np.where(land, 2e-4, 0.0)
+    off = erode(grid, h0, land, up, ErosionParams(iterations=20, kappa_m2_per_yr=0.0))
+    on = erode(
+        grid, h0, land, up, ErosionParams(iterations=20, kappa_m2_per_yr=0.0, deposition_g=1.0)
+    )
+    assert not off.deposit_m.any()
+    assert (on.deposit_m >= 0).all() and not on.deposit_m[~land].any()
+    assert (on.deposit_m[land] > 1.0).mean() > 0.02  # sediment settles somewhere
+    # Tracking is passive: heights are the same as without it.
+    from globerode.erode.stream_power import stream_power_step
+
+    with pytest.raises(ValueError, match="deposit_m"):
+        stream_power_step(
+            h0.copy(),
+            up,
+            np.full(grid.ncells, 1e-6),
+            off.routing.area,
+            off.routing.receiver,
+            off.routing.stack,
+            land,
+            grid.n,
+            grid.radius_m,
+            1e5,
+            0.5,
+            grid.cell_area_m2.astype(np.float64),
+            1.0,
+            5,
+            np.zeros(3),
+        )

@@ -61,6 +61,8 @@ def test_override_needs_equals() -> None:
         ("resolution.levels=[16, 32]", "output_width/4"),
         ("bogus=1", "bogus"),
         ("coast.mode=deltas", "coast.mode"),
+        ("texture.curvature_km=[10, 5000]", "too wide"),
+        ("texture.curvature_km=[40, 10]", "increasing"),
     ],
 )
 def test_invalid_configs_give_readable_errors(tmp_path: Path, override: str, message: str) -> None:

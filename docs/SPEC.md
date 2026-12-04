@@ -677,6 +677,19 @@ sphere-cap bump, slope of a cone). Colour rules are checked on synthetic
 worlds by sampling known locations (a valley floor gets the valley colour).
 Rendered previews let Claude check them visually.
 
+**Status (2026-12-04): first version built** (DESIGN §9.4, decisions
+D36–D40).
+
+- Done: slope, aspect, curvature (10 and 40 km by default), deposition and
+  coast-distance maps; rule-based colour map; roughness map; material
+  (splat) maps; `globerode recolour` to change rules on a finished run;
+  colour previews; the Blender script uses the colour and roughness maps.
+- Differences from the text above: splat maps carry three materials each
+  in R, G, B (no alpha channel, D37); the colour map is 8-bit only; latitude
+  is available to rules but not written as a file.
+- Still open: cube-face versions (with cube export, v4); a Blender node
+  setup that mixes real materials from the splat maps; a lake mask.
+
 ## 13. Performance targets
 
 | Run | Cloud sandbox (4 cores) | User PC (many cores) |

@@ -3,21 +3,18 @@
 from __future__ import annotations
 
 import json
+import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-import OpenEXR
 from PIL import Image, ImageDraw
+from pydantic import ValidationError
 
-from globerode.config import ConfigError, load_config
+from globerode.config import Config, ConfigError, apply_overrides, dump_toml, load_config
+from globerode.export import read_exr
 from globerode.report.report import STATE_FILE, RunState, build_report, write_previews, write_report
-
-
-def _read_exr(path: Path) -> np.ndarray:
-    with OpenEXR.File(str(path)) as f:
-        out: np.ndarray = np.array(f.channels()["Y"].pixels, dtype=np.float32)
-    return out
 
 
 def rerun_report(run_dir: Path) -> dict[str, Any]:
@@ -30,19 +27,63 @@ def rerun_report(run_dir: Path) -> dict[str, Any]:
             raise ConfigError(f"{p} not found (the run needs exr32 output and save_state)")
     cfg = load_config(cfg_path)
     state = RunState.load(state_path)
-    height_eq = _read_exr(exr)
+    height_eq = read_exr(exr)
     land_eq = np.array(Image.open(run_dir / "outputs" / "mask_land.png")) > 0
     rivers = run_dir / "outputs" / "mask_rivers.png"
     erosion = run_dir / "outputs" / "mask_erosion.png"
     rivers_eq = np.array(Image.open(rivers)) > 0 if rivers.exists() else None
     erosion_eq = np.array(Image.open(erosion)) / 65535.0 if erosion.exists() else None
+    colour = run_dir / "outputs" / "colour.png"
+    colour_eq = np.array(Image.open(colour).convert("RGB")) if colour.exists() else None
     report = build_report(state, height_eq, land_eq, cfg)
-    previews = write_previews(run_dir / "previews", state, height_eq, rivers_eq, erosion_eq, cfg)
+    previews = write_previews(
+        run_dir / "previews", state, height_eq, rivers_eq, erosion_eq, cfg, colour_eq
+    )
     write_report(run_dir, report, previews)
     return {
         "ok": report["status"] != "fail",
         "report_status": report["status"],
         "checks": {c["name"]: c["status"] for c in report["checks"]},
+    }
+
+
+def recolour_run(
+    run_dir: Path, config: Path | None = None, overrides: Sequence[str] = ()
+) -> dict[str, Any]:
+    """`globerode recolour`: new colour rules on a finished run, without rerunning erosion.
+
+    The texture settings come from ``config`` (a world config; only its
+    ``[texture]`` part is used) or else the run's own, then ``overrides``.
+    The run's resolved config, colour previews and metadata are updated.
+    """
+    from globerode.report import previews as P
+    from globerode.texture import recolour
+
+    cfg_path = run_dir / "config.resolved.toml"
+    if not cfg_path.exists():
+        raise ConfigError(f"{cfg_path} not found")
+    for item in overrides:
+        if not item.strip().startswith("texture."):
+            raise ConfigError(f"recolour only changes texture settings; got --set {item!r}")
+    data = tomllib.loads(cfg_path.read_text())
+    if config is not None:
+        data["texture"] = load_config(config).model_dump(mode="json")["texture"]
+    try:
+        cfg = Config.model_validate(apply_overrides(data, overrides))
+    except ValidationError as e:
+        lines = [f"{err['msg']} ({'.'.join(str(x) for x in err['loc'])})" for err in e.errors()]
+        raise ConfigError("invalid texture settings: " + "; ".join(lines)) from None
+    colour, info = recolour(run_dir, cfg.texture)
+    cfg_path.write_text(dump_toml(cfg))
+    height_eq = read_exr(run_dir / "outputs" / "height_m.exr")
+    (run_dir / "previews").mkdir(exist_ok=True)
+    previews = P.write_colour_previews(run_dir / "previews", colour, height_eq, cfg.radius_m)
+    return {
+        "ok": True,
+        "run_dir": str(run_dir),
+        "materials": info["materials"],
+        "skipped_rules": info["skipped_rules"],
+        "previews": [str(p.relative_to(run_dir)) for p in previews],
     }
 
 
