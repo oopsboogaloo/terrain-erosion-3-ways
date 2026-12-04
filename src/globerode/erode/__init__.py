@@ -48,6 +48,7 @@ class ErosionResult:
     height: np.ndarray  # float64, land eroded; sea cells unchanged
     routing: Routing  # routing of the final surface
     lake_fill_m: np.ndarray  # float64, total fill added by pit filling
+    deposit_m: np.ndarray  # float64, net sediment deposited (0 without deposition)
 
 
 def erode(
@@ -77,6 +78,7 @@ def erode(
     if erodibility is not None:
         k_field *= erodibility
     lake = np.zeros(grid.ncells, dtype=np.float64)
+    deposit = np.zeros(grid.ncells, dtype=np.float64)
     uplift_rock = np.asarray(uplift_m_per_yr, dtype=np.float64)
     before = 0.0 if uplift_before_m is None else np.asarray(uplift_before_m, dtype=np.float64)
     cell_area = grid.cell_area_m2.astype(np.float64) if params.deposition_g > 0 else None
@@ -105,6 +107,7 @@ def erode(
             cell_area,
             params.deposition_g,
             params.deposition_passes,
+            deposit if params.deposition_g > 0 else None,
         )
         limit_slopes(grid, h, is_land, r.stack, params.max_slope_deg)
         if diffuser is not None:
@@ -114,7 +117,7 @@ def erode(
             progress(it + 1, params.iterations)
 
     final = route(grid, h, is_land, params.epsilon_m, rainfall, params.rho8_seed)
-    return ErosionResult(height=h, routing=final, lake_fill_m=lake)
+    return ErosionResult(height=h, routing=final, lake_fill_m=lake, deposit_m=deposit)
 
 
 def uplift_from_height(

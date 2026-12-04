@@ -1,7 +1,8 @@
 """Runs the stages in order and writes a run directory (DESIGN §1, §10).
 
 Stages: resample -> erode (prep + erosion at each cascade level; or prep only
-when erosion is disabled) -> export (heights, masks) -> previews.
+when erosion is disabled) -> export (heights, masks) -> texture (attribute,
+colour and material maps) -> report and previews.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from globerode.resample import (
     equirect_to_cube_classes,
     read_levels,
 )
+from globerode.texture import TextureOutputs, write_textures
 
 # Peak memory per cube cell at the final level. Calibrated on measured runs
 # (M3: 8K mini_earth peaked at 4.1 GB = ~140 B/cell incl. smoothing tables,
@@ -192,13 +194,22 @@ def run(cfg: Config, run_dir: Path, quiet: bool = False) -> RunResult:
         height_eq = relock_coast(height_eq, land_out, cfg.coast)
         written = write_heights(out_dir, height_eq, cfg.output.formats, cfg.output.png_range_m)
         written.append(write_mask_png8(out_dir / "mask_land.png", land_out))
-        rivers_eq: np.ndarray | None = None
-        erosion_eq: np.ndarray | None = None
+        erosion_maps: dict[str, np.ndarray] = {}
         if routing is not None:
-            paths, rivers_eq, erosion_eq = _write_erosion_masks(
+            paths, erosion_maps = _write_erosion_masks(
                 grid, fields, routing.area, land_out, cfg, out_dir, mask_info
             )
             written += paths
+
+    textures = TextureOutputs()
+    if cfg.texture.enabled:
+        with log.stage("texture"):
+            textures = write_textures(out_dir, grid, fields, height_eq, land_out, erosion_maps, cfg)
+            written += textures.paths
+            if textures.info["skipped_rules"]:
+                log.event(
+                    "texture rules skipped (maps missing)", rules=textures.info["skipped_rules"]
+                )
 
     h_init = fields["h_init"] if "h_init" in fields else fields["height"]
     state = RunState(
@@ -215,8 +226,15 @@ def run(cfg: Config, run_dir: Path, quiet: bool = False) -> RunResult:
 
     with log.stage("report"):
         report = build_report(state, height_eq, land_out, cfg)
+        emax = max(mask_info.get("erosion", {}).get("max_depth_m", 0.0), 1e-9)
         previews = write_previews(
-            run_dir / "previews", state, height_eq, rivers_eq, erosion_eq, cfg
+            run_dir / "previews",
+            state,
+            height_eq,
+            erosion_maps["rivers"] > 0 if erosion_maps else None,
+            erosion_maps["erosion"] / emax if erosion_maps else None,
+            cfg,
+            textures.colour,
         )
         write_report(run_dir, report, previews)
         log.event("report", status=report["status"])
@@ -230,6 +248,10 @@ def run(cfg: Config, run_dir: Path, quiet: bool = False) -> RunResult:
             {
                 "height_exr": "outputs/height_m.exr",
                 "rivers_png": "outputs/mask_rivers.png" if routing is not None else None,
+                "colour_png": f"outputs/{textures.colour_file}" if textures.colour_file else None,
+                "roughness_png": (
+                    f"outputs/{textures.roughness_file}" if textures.roughness_file else None
+                ),
                 "radius_m": cfg.radius_m,
                 "exaggeration": cfg.blender.exaggeration,
                 "max_height_m": land_px_max,
@@ -255,6 +277,7 @@ def run(cfg: Config, run_dir: Path, quiet: bool = False) -> RunResult:
         "sea_depth_m": {"min": float(sea_px.min()) if sea_px.size else None},
         "png16_mapping_m": list(cfg.output.png_range_m),
         "masks": mask_info,
+        "texture": textures.info,
         "timings_s": dict(log.timings) | {"total": total},
         "peak_rss_gb": _peak_rss_gb(),
     }
@@ -282,8 +305,12 @@ def _write_erosion_masks(
     cfg: Config,
     out_dir: Path,
     info: dict[str, Any],
-) -> tuple[list[Path], np.ndarray, np.ndarray]:
-    """Flow (log drainage area), rivers (area threshold) and erosion depth masks."""
+) -> tuple[list[Path], dict[str, np.ndarray]]:
+    """Flow (log drainage area), rivers (area threshold) and erosion depth masks.
+
+    Also returns the maps for the texture stage: ``flow`` (0..1), ``rivers``
+    (0 or 1) and ``erosion`` (metres), float32 at output size.
+    """
     width = cfg.resolution.output_width
     land = fields["land"]
     cell_min = float(grid.cell_area_m2.min())
@@ -297,7 +324,7 @@ def _write_erosion_masks(
     eroded = np.maximum(fields["h_init"] - fields["height"], 0.0) * land
     eroded_eq = cube_to_equirect(grid, eroded, width)
     emax = float(eroded.max()) if eroded.size else 0.0
-    erosion = np.where(land_out, eroded_eq / max(emax, 1e-9), 0.0)
+    eroded_eq = np.where(land_out, np.maximum(eroded_eq, 0.0), 0.0).astype(np.float32)
     info.update(
         {
             "flow": {"log10_area_m2_range": [lo, hi]},
@@ -308,9 +335,14 @@ def _write_erosion_masks(
     paths = [
         write_mask_png16(out_dir / "mask_flow.png", flow),
         write_mask_png8(out_dir / "mask_rivers.png", rivers),
-        write_mask_png16(out_dir / "mask_erosion.png", erosion),
+        write_mask_png16(out_dir / "mask_erosion.png", eroded_eq / max(emax, 1e-9)),
     ]
-    return paths, rivers, erosion
+    maps = {
+        "flow": flow.astype(np.float32),
+        "rivers": rivers.astype(np.float32),
+        "erosion": eroded_eq,
+    }
+    return paths, maps
 
 
 def _peak_rss_gb() -> float | None:

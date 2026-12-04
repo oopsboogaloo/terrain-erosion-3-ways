@@ -164,6 +164,25 @@ def write_mask_overlay(
     return path
 
 
+def write_colour_previews(
+    out_dir: Path, colour: np.ndarray, height_m: np.ndarray, radius_m: float
+) -> list[Path]:
+    """The colour map (uint8 sRGB) with hillshading: equirect and the six globe views."""
+    small_h = downsample(height_m, 4096)
+    f = height_m.shape[1] // small_h.shape[1]
+    h, w, _ = colour.shape
+    small = colour.reshape(h // f, f, w // f, f, 3).mean(axis=(1, 3)) / 255.0
+    rgb = small * (0.45 + 0.75 * hillshade_equirect(small_h, radius_m)[..., None])
+    step = max(1, -(-rgb.shape[1] // MAX_PREVIEW_WIDTH))
+    paths = [out_dir / "colour_equirect.png"]
+    Image.fromarray((np.clip(rgb[::step, ::step], 0, 1) * 255).astype(np.uint8)).save(paths[0])
+    for name, (lon, lat, hw) in GLOBE_VIEWS.items():
+        if name.startswith("globe_"):
+            paths.append(out_dir / f"colour_{name}.png")
+            Image.fromarray(orthographic(rgb, lon, lat, hw)).save(paths[-1])
+    return paths
+
+
 # --- simple charts (Pillow only) -----------------------------------------------------------
 
 

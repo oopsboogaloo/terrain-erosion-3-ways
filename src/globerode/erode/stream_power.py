@@ -47,6 +47,7 @@ def _stream_power(
     m: float,
     g: float,
     passes: int,
+    deposit: np.ndarray,
 ) -> None:
     ns = stack.shape[0]
     fac = np.empty(ns, dtype=np.float64)
@@ -86,6 +87,12 @@ def _stream_power(
             r = receiver[c]
             if land[r]:
                 v_tot[r] += v_tot[c]
+    if deposit.shape[0] == h.shape[0]:
+        # Net deposition: the step left the cell above its uplifted height.
+        for k in range(ns):
+            c = stack[k]
+            if h[c] > h_t[k]:
+                deposit[c] += h[c] - h_t[k]
 
 
 def stream_power_step(
@@ -103,12 +110,17 @@ def stream_power_step(
     cell_area_m2: np.ndarray | None = None,
     deposition_g: float = 0.0,
     passes: int = 5,
+    deposit_m: np.ndarray | None = None,
 ) -> None:
     """One implicit uplift + incision (+ deposition) step, updating ``h`` (float64) in place.
 
     ``deposition_g`` > 0 needs ``cell_area_m2`` and uses ``passes`` (>= 2) Gauss-Seidel
-    passes: the first pass has no upstream sediment estimate yet.
+    passes: the first pass has no upstream sediment estimate yet. ``deposit_m``
+    (float64, one value per cell) accumulates net deposition: the height gained
+    where a cell ends the step above its uplifted height.
     """
+    if deposit_m is not None and (deposit_m.shape != h.shape or deposit_m.dtype != np.float64):
+        raise ValueError("deposit_m must be float64 with one value per cell")
     if deposition_g > 0 and cell_area_m2 is None:
         raise ValueError("deposition needs cell areas")
     if deposition_g > 0 and passes < 2:
@@ -133,4 +145,5 @@ def stream_power_step(
         m,
         float(deposition_g),
         int(passes),
+        deposit_m if deposit_m is not None else np.empty(0, dtype=np.float64),
     )

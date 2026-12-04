@@ -76,7 +76,8 @@ def run_cascade(cfg: Config, levels_img: np.ndarray, log: Log) -> tuple[Grid, Fi
     """Prep + erosion at every level. Returns the final grid, fields and routing.
 
     Final fields: class, land, coast_dist, noise, height (eroded land + ocean),
-    h_init (prepared surface), lake_fill.
+    h_init (prepared surface), lake_fill, deposition (net sediment laid down at
+    the final level, m).
     """
     nclasses = len(cfg.input.classes)
     prev_grid: Grid | None = None
@@ -138,6 +139,9 @@ def run_cascade(cfg: Config, levels_img: np.ndarray, log: Log) -> tuple[Grid, Fi
         uplift_total = before + uplift * (params.iterations * params.dt_yr)
         h = np.where(land, result.height, h_init)
         fields["lake_fill"] = result.lake_fill_m
+        # Final level only: the coarse levels' deposits are mostly the first
+        # fills of the smooth starting surface and upsample as blobs (D39).
+        fields["deposition"] = result.deposit_m
         routing = result.routing
         fields["height"] = h
         prev_grid = grid

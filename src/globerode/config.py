@@ -271,6 +271,247 @@ class BlenderConfig(_Strict):
     exaggeration: float = Field(20.0, gt=0, description="vertical exaggeration in renders")
 
 
+# --- texture maps (SPEC §12.2, DESIGN §9.4) -------------------------------------------------
+
+BASE_MAPS = (
+    "height",  # m
+    "slope",  # degrees
+    "aspect",  # degrees clockwise from north that the slope faces
+    "flow",  # 0..1, as mask_flow
+    "rivers",  # 0 or 1, as mask_rivers
+    "erosion",  # m removed
+    "deposition",  # m of sediment laid down
+    "coast_distance",  # km from the coast (land positive, sea negative)
+    "latitude",  # degrees, -90..90
+    "abs_latitude",  # degrees, 0..90
+)
+EROSION_MAPS = frozenset({"flow", "rivers", "erosion", "deposition"})  # need erode.enabled
+
+
+def curvature_map_name(scale_km: float) -> str:
+    """Map name for a curvature scale: 10 -> ``curvature_10km``, 2.5 -> ``curvature_2.5km``."""
+    return f"curvature_{scale_km:g}km"
+
+
+def parse_hex_colour(text: str) -> tuple[int, int, int]:
+    """``#rrggbb`` -> (r, g, b) in 0..255."""
+    t = text.strip()
+    if len(t) != 7 or t[0] != "#":
+        raise ValueError(f"colour {text!r} must look like #rrggbb")
+    try:
+        return int(t[1:3], 16), int(t[3:5], 16), int(t[5:7], 16)
+    except ValueError:
+        raise ValueError(f"colour {text!r} must look like #rrggbb") from None
+
+
+class RuleTerm(_Strict):
+    """One factor of a rule's weight: 0 at ``ramp[0]``, 1 at ``ramp[1]``, smooth between.
+
+    ``ramp[0] > ramp[1]`` gives a weight that falls as the map rises.
+    ``lat_shift`` moves both ends by that much per degree of latitude away
+    from the equator (e.g. a snow line that drops toward the poles).
+    """
+
+    map: str
+    ramp: tuple[float, float]
+    lat_shift: float = 0.0
+
+    @field_validator("ramp")
+    @classmethod
+    def _ramp_ok(cls, v: tuple[float, float]) -> tuple[float, float]:
+        if v[0] == v[1]:
+            raise ValueError("ramp needs two different values")
+        return v
+
+
+class RuleGradient(_Strict):
+    """Colour looked up from a map: ``stops`` are [map value, "#rrggbb"] pairs."""
+
+    by: str = "height"
+    stops: list[tuple[float, str]]
+
+    @field_validator("stops")
+    @classmethod
+    def _stops_ok(cls, v: list[tuple[float, str]]) -> list[tuple[float, str]]:
+        if len(v) < 2 or any(b[0] <= a[0] for a, b in pairwise(v)):
+            raise ValueError("gradient needs >= 2 stops with strictly increasing values")
+        for _, colour in v:
+            parse_hex_colour(colour)
+        return v
+
+
+class TextureRule(_Strict):
+    """One colouring rule. Rules are applied in order, each blended over the last."""
+
+    name: str
+    on: Literal["land", "sea", "all"] = "land"
+    colour: str | None = None
+    gradient: RuleGradient | None = None
+    where: list[RuleTerm] = Field(default_factory=list, description="weights are multiplied")
+    strength: float = Field(1.0, ge=0, le=1)
+    material: str | None = Field(None, description="splat-map material this rule paints")
+    roughness: float | None = Field(None, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def _one_colour_source(self) -> TextureRule:
+        if (self.colour is None) == (self.gradient is None):
+            raise ValueError(f"rule {self.name!r} needs exactly one of 'colour' or 'gradient'")
+        if self.colour is not None:
+            parse_hex_colour(self.colour)
+        return self
+
+    def maps(self) -> set[str]:
+        """Names of the maps this rule reads."""
+        used = {t.map for t in self.where}
+        if self.gradient is not None:
+            used.add(self.gradient.by)
+        return used
+
+
+def _default_rules() -> list[TextureRule]:
+    """Starter look (D36). Thresholds suit the default 8K scale (about 5 km cells)."""
+    raw: list[dict[str, Any]] = [
+        {
+            "name": "sea",
+            "on": "sea",
+            "gradient": {
+                "by": "height",
+                "stops": [
+                    [-8000, "#071433"],
+                    [-4000, "#0e2a5c"],
+                    [-1500, "#1b4a85"],
+                    [-150, "#3f80b0"],
+                    [0, "#6fb0cc"],
+                ],
+            },
+            "material": "water",
+            "roughness": 0.25,
+        },
+        {
+            "name": "ground",
+            "gradient": {
+                "by": "height",
+                "stops": [
+                    [0, "#5c7f46"],
+                    [400, "#74904d"],
+                    [1200, "#9a9a5e"],
+                    [2400, "#9c8560"],
+                    [3800, "#8a7867"],
+                    [6000, "#86807a"],
+                ],
+            },
+            "material": "vegetation",
+            "roughness": 0.9,
+        },
+        {
+            "name": "wet_valleys",
+            "colour": "#3f6a36",
+            "where": [{"map": "flow", "ramp": [0.3, 0.7]}, {"map": "height", "ramp": [2500, 800]}],
+            "strength": 0.55,
+        },
+        {
+            "name": "sediment",
+            "colour": "#b8a878",
+            "where": [{"map": "deposition", "ramp": [3, 30]}],
+            "strength": 0.65,
+            "material": "sand",
+            "roughness": 0.8,
+        },
+        {
+            "name": "beach",
+            "colour": "#cdbf94",
+            "where": [
+                {"map": "coast_distance", "ramp": [12, 3]},
+                {"map": "height", "ramp": [120, 30]},
+            ],
+            "strength": 0.6,
+            "material": "sand",
+            "roughness": 0.8,
+        },
+        {
+            "name": "rock",
+            "colour": "#77695c",
+            "where": [{"map": "slope", "ramp": [2.5, 6]}],
+            "strength": 0.85,
+            "material": "rock",
+            "roughness": 0.75,
+        },
+        {
+            "name": "valley_shade",
+            "colour": "#2c2a22",
+            "where": [{"map": "curvature_10km", "ramp": [-15, -200]}],
+            "strength": 0.35,
+        },
+        {
+            "name": "ridge_light",
+            "colour": "#d8cfc0",
+            "where": [{"map": "curvature_10km", "ramp": [15, 250]}],
+            "strength": 0.25,
+        },
+        {
+            "name": "rivers",
+            "colour": "#3a6c9c",
+            "where": [{"map": "rivers", "ramp": [0, 1]}],
+            "strength": 0.9,
+            "material": "water",
+            "roughness": 0.25,
+        },
+        {
+            "name": "snow",
+            "colour": "#f3f5f7",
+            "where": [{"map": "height", "ramp": [5000, 6000], "lat_shift": -72}],
+            "material": "snow",
+            "roughness": 0.5,
+        },
+    ]
+    return [TextureRule.model_validate(r) for r in raw]
+
+
+class TextureConfig(_Strict):
+    """Colour and material maps derived from the terrain (SPEC §12.2)."""
+
+    enabled: bool = True
+    curvature_km: list[float] = Field(
+        default_factory=lambda: [10.0, 40.0],
+        description="scales of the curvature maps (height minus its mean over this width)",
+    )
+    roughness: float = Field(0.85, ge=0, le=1, description="where no rule sets one")
+    rules: list[TextureRule] = Field(default_factory=_default_rules)
+
+    @field_validator("curvature_km")
+    @classmethod
+    def _scales_ok(cls, v: list[float]) -> list[float]:
+        if any(x <= 0 for x in v) or any(b <= a for a, b in pairwise(v)):
+            raise ValueError("curvature_km must be positive and strictly increasing")
+        return v
+
+    def map_names(self) -> list[str]:
+        """Every map a rule may read."""
+        return [*BASE_MAPS, *(curvature_map_name(s) for s in self.curvature_km)]
+
+    @model_validator(mode="after")
+    def _rules_ok(self) -> TextureConfig:
+        names = [r.name for r in self.rules]
+        if len(set(names)) != len(names):
+            raise ValueError("texture rule names must be unique")
+        known = set(self.map_names())
+        for rule in self.rules:
+            for used in sorted(rule.maps() - known):
+                raise ValueError(
+                    f"rule {rule.name!r} uses unknown map {used!r}; "
+                    f"choose from {', '.join(self.map_names())}"
+                )
+        return self
+
+    def materials(self) -> list[str]:
+        """Material names in order of first use."""
+        out: list[str] = []
+        for rule in self.rules:
+            if rule.material is not None and rule.material not in out:
+                out.append(rule.material)
+        return out
+
+
 class Config(_Strict):
     name: str = "world"
     planet: PlanetConfig = PlanetConfig()
@@ -283,6 +524,7 @@ class Config(_Strict):
     output: OutputConfig = OutputConfig()
     report: ReportConfig = ReportConfig()
     blender: BlenderConfig = BlenderConfig()
+    texture: TextureConfig = TextureConfig()
 
     @model_validator(mode="after")
     def _iterations_match_levels(self) -> Config:
@@ -290,6 +532,17 @@ class Config(_Strict):
             raise ValueError(
                 f"erode.iterations has {len(self.erode.iterations)} entries but "
                 f"resolution.levels has {len(self.resolution.levels)}; give one count per level"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _curvature_scales_fit(self) -> Config:
+        # texture.attributes.MAX_SCALE_FRACTION of a cube face (a quarter circumference).
+        limit_km = 0.1 * self.planet.radius_km * 3.141592653589793 / 2
+        if self.texture.curvature_km and self.texture.curvature_km[-1] > limit_km:
+            raise ValueError(
+                f"texture.curvature_km: {self.texture.curvature_km[-1]:g} km is too wide; "
+                f"the limit is {limit_km:.0f} km for this planet"
             )
         return self
 

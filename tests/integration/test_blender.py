@@ -40,6 +40,8 @@ def test_script_is_written_with_settings(tmp_path: Path) -> None:
     s = _settings(run)
     assert s["height_exr"] == "outputs/height_m.exr"
     assert s["rivers_png"] == "outputs/mask_rivers.png"
+    assert s["colour_png"] == "outputs/colour.png" and s["roughness_png"] == "outputs/roughness.png"
+    assert (run / str(s["colour_png"])).exists()
     assert s["exaggeration"] == 20.0 and s["radius_m"] == 6_371_000.0
     assert (run / str(s["height_exr"])).exists()
 
@@ -47,6 +49,7 @@ def test_script_is_written_with_settings(tmp_path: Path) -> None:
 def test_script_without_erosion_has_no_rivers_and_is_valid(tmp_path: Path) -> None:
     run = _run(tmp_path, "ring", "--set", "erode.enabled=false")
     assert _settings(run)["rivers_png"] is None
+    assert _settings(run)["colour_png"] == "outputs/colour.png"
     code = (run / SCRIPT_NAME).read_text().split("HERE =")[0]
     namespace: dict[str, object] = {}
     exec(compile(code.replace("import bpy", ""), "settings", "exec"), namespace)

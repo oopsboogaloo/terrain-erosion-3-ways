@@ -41,6 +41,13 @@ def write_exr(path: Path, image: np.ndarray) -> None:
     OpenEXR.File(header, {"Y": np.ascontiguousarray(image, np.float32)}).write(str(path))
 
 
+def read_exr(path: Path) -> np.ndarray:
+    """The 'Y' channel of a single-channel EXR as float32."""
+    with OpenEXR.File(str(path)) as f:
+        out: np.ndarray = np.array(f.channels()["Y"].pixels, dtype=np.float32)
+    return out
+
+
 def write_png16(path: Path, image: np.ndarray) -> None:
     Image.fromarray(np.ascontiguousarray(image, np.uint16)).save(path)
 
