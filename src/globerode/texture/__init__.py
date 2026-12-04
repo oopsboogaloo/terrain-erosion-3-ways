@@ -9,6 +9,7 @@ finished run, from the attribute maps it wrote.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -186,7 +187,10 @@ def load_maps(run_dir: Path, metadata: dict[str, Any]) -> tuple[dict[str, np.nda
     }
     for name, entry in tex.get("curvature", {}).items():
         span = np.float32(entry["metres_range"][1])
-        maps[name] = (_png01(out_dir / entry["file"]) - np.float32(0.5)) * 2 * span
+        if not re.fullmatch(r"curvature_[0-9.]+km", name):
+            raise ConfigError(f"{run_dir / 'metadata.json'}: bad curvature map name {name!r}")
+        # The file name comes from the map name, never from the metadata's own path.
+        maps[name] = (_png01(out_dir / f"{name}.png") - np.float32(0.5)) * 2 * span
     if "deposition" in tex:
         maps["deposition"] = _png01(out_dir / "mask_deposition.png") * np.float32(
             tex["deposition"]["max_depth_m"]
@@ -232,7 +236,16 @@ def recolour(run_dir: Path, texture: TextureConfig) -> tuple[np.ndarray, dict[st
     for old in out_dir.glob("splat_*.png"):
         old.unlink()
     colour, info = write_colour_maps(out_dir, texture, maps, land)
-    info.pop("files")
+    files = info.pop("files")
     metadata["texture"] |= info
     meta_path.write_text(json.dumps(metadata, indent=2) + "\n")
+    # Keep summary.json's output list in step when the number of splat files changes.
+    summary_path = run_dir / "summary.json"
+    if summary_path.exists():
+        summary = json.loads(summary_path.read_text())
+        kept = [
+            o for o in summary.get("outputs", []) if not re.fullmatch(r"outputs/splat_\d+\.png", o)
+        ]
+        summary["outputs"] = kept + [f"outputs/{f}" for f in files if f"outputs/{f}" not in kept]
+        summary_path.write_text(json.dumps(summary, indent=2) + "\n")
     return colour, info

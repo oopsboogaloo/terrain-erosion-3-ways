@@ -186,7 +186,10 @@ is 1 below 30 and 0 above 120. Maps a rule can read:
 
 `globerode recolour RUN --config world.toml` applies edited rules to a
 finished run in seconds; `--set texture.roughness=0.7` style overrides work
-too. `texture.curvature_km` needs a new run.
+too. `texture.curvature_km` needs a new run, and the run must have written
+`height_m.exr` (the default). Material coverage in the splat maps adds up to
+1 only where some rule with a `material` applies at full weight, so start
+your list with base rules for sea and land, as the defaults do.
 
 ## Outputs
 

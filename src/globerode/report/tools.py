@@ -62,6 +62,9 @@ def recolour_run(
     cfg_path = run_dir / "config.resolved.toml"
     if not cfg_path.exists():
         raise ConfigError(f"{cfg_path} not found")
+    for item in overrides:
+        if not item.strip().startswith("texture."):
+            raise ConfigError(f"recolour only changes texture settings; got --set {item!r}")
     data = tomllib.loads(cfg_path.read_text())
     if config is not None:
         data["texture"] = load_config(config).model_dump(mode="json")["texture"]

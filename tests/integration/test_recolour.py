@@ -50,7 +50,9 @@ def test_same_rules_give_the_same_picture_then_new_rules_apply(
     before = _colour(run)
     height = (run / "outputs/height_m.exr").read_bytes()
 
+    stamp = (run / "outputs/colour.png").stat().st_mtime_ns
     assert main(["recolour", str(run)]) == 0
+    assert (run / "outputs/colour.png").stat().st_mtime_ns > stamp  # really rewritten
     # Attribute maps are read back from 16-bit files, so allow a rounding step or two.
     diff = np.abs(_colour(run) - before)
     assert diff.max() <= 3 and (diff > 1).mean() < 0.01
@@ -76,6 +78,8 @@ def test_same_rules_give_the_same_picture_then_new_rules_apply(
     meta = json.loads((run / "metadata.json").read_text())
     assert meta["texture"]["materials"]["rock"] == {"file": "splat_1.png", "channel": "B"}
     assert not (run / "outputs/splat_2.png").exists()
+    outputs = json.loads((run / "summary.json").read_text())["outputs"]
+    assert "outputs/splat_1.png" in outputs and "outputs/splat_2.png" not in outputs
     assert (run / "outputs/height_m.exr").read_bytes() == height  # terrain untouched
     assert (run / "previews/colour_equirect.png").is_file()
 
@@ -84,7 +88,20 @@ def test_set_overrides_and_errors(
     world: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     _, run = world
+    # A rule list with no roughness of its own, so the base value shows everywhere.
+    plain = '[{name="all", on="all", colour="#808080"}]'
+    assert main(["recolour", str(run), "--set", f"texture.rules={plain}"]) == 0
+    assert (np.array(Image.open(run / "outputs/roughness.png")) == 217).all()  # default 0.85
     assert main(["recolour", str(run), "--set", "texture.roughness=0.5"]) == 0
+    assert (np.array(Image.open(run / "outputs/roughness.png")) == 128).all()
+    resolved = tomllib.loads((run / "config.resolved.toml").read_text())
+    assert resolved["texture"]["roughness"] == 0.5
+    # Only texture settings may change: the terrain's config must stay as it was run.
+    capsys.readouterr()
+    assert main(["recolour", str(run), "--set", "planet.radius_km=1000"]) == 2
+    assert "texture" in json.loads(capsys.readouterr().out)["error"]
+    again = tomllib.loads((run / "config.resolved.toml").read_text())
+    assert again["planet"]["radius_km"] == 6371.0
     capsys.readouterr()
     # Curvature maps come from the run; other scales need a new run.
     assert main(["recolour", str(run), "--set", "texture.curvature_km=[5, 20]"]) == 2

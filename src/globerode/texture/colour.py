@@ -8,7 +8,9 @@ of its ``where`` ramps. The rule is blended over what is already there::
 
 The same weights give the other maps: a rule with a ``roughness`` blends it
 in the same way, and a rule with a ``material`` takes ``w`` of the coverage
-from every material and gives it to its own, so coverages always sum to 1.
+from every material and gives it to its own. Coverages therefore sum to 1
+wherever some material rule has applied at full weight (the default rules
+start with a sea and a ground rule that do), and to less where none has.
 """
 
 from __future__ import annotations

@@ -509,7 +509,8 @@ all. Blending is in linear light:
 
 - A rule with a `roughness` blends it the same way → `roughness.png`.
 - A rule with a `material` takes w of every material's coverage and gives
-  it to its own, so coverages sum to 1 → `splat_N.png`, three materials
+  it to its own, so coverages sum to 1 wherever a material rule has applied
+  at full weight (start with base rules for sea and land) → `splat_N.png`, three materials
   per file in R, G, B [D37]. `metadata.json` says which channel is which.
 - A rule that reads a map the run doesn't have (flow without erosion) is
   skipped and listed in `metadata.json`.
