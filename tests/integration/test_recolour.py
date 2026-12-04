@@ -92,3 +92,8 @@ def test_set_overrides_and_errors(
     assert main(["recolour", str(run), "--set", "texture.roughness=7"]) == 2
     assert "roughness" in json.loads(capsys.readouterr().out)["error"]
     assert main(["recolour", str(run.parent / "nope")]) == 2
+    # Coast distance is only measured as far as the run needed.
+    far = '[{name="a", colour="#000000", where=[{map="coast_distance", ramp=[2000, 3000]}]}]'
+    capsys.readouterr()
+    assert main(["recolour", str(run), "--set", f"texture.rules={far}"]) == 2
+    assert "coast_distance" in json.loads(capsys.readouterr().out)["error"]

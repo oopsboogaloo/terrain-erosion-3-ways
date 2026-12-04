@@ -503,6 +503,17 @@ class TextureConfig(_Strict):
                 )
         return self
 
+    def coast_distance_reach_km(self) -> float:
+        """Furthest coast distance (km, either side) that any rule's ramp or gradient reads."""
+        reach = 0.0
+        for rule in self.rules:
+            for term in rule.where:
+                if term.map == "coast_distance":
+                    reach = max(reach, *(abs(v) for v in term.ramp))
+            if rule.gradient is not None and rule.gradient.by == "coast_distance":
+                reach = max(reach, *(abs(s[0]) for s in rule.gradient.stops))
+        return reach
+
     def materials(self) -> list[str]:
         """Material names in order of first use."""
         out: list[str] = []

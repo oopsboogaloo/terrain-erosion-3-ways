@@ -493,7 +493,9 @@ with the sea flat at 0 m, so coastal slopes describe what is visible.
 - *Deposition*: the stream-power step adds up net deposition (where a cell
   ends a step above its uplifted height) at the final cascade level [D39].
 - *Coast distance* (km, signed like the exported coast), plus the existing
-  flow, rivers and erosion maps, height and latitude.
+  flow, rivers and erosion maps, height and latitude. The distance field is
+  capped at the furthest any stage needs; the furthest value a rule reads
+  now counts toward that cap, and the cap is in `metadata.json`.
 
 **Colour rules** (`texture/colour.py`, `[[texture.rules]]`). Applied in
 order. Each rule has a `colour` or a `gradient` (colour looked up from a

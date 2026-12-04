@@ -237,11 +237,16 @@ def curvature(grid: Grid, surface_m: np.ndarray, scales_m: list[float]) -> list[
 
     A scale below CELLS_PER_SIGMA cells can't be resolved: it is measured at
     CELLS_PER_SIGMA cells and multiplied by (scale / measured scale)^2, which
-    is how the value shrinks with scale on a smooth surface.
+    is how the value shrinks with scale on a smooth surface. On a grid too
+    coarse for even that (N < 15) the result is zero.
     """
     if surface_m.shape != (grid.ncells,):
         raise ValueError("surface must have one value per cell")
-    floor_m = CELLS_PER_SIGMA * grid.radius_m * (math.pi / 2) / grid.n
+    cell_m = grid.radius_m * (math.pi / 2) / grid.n
+    floor_m = CELLS_PER_SIGMA * cell_m
+    if floor_m > MAX_SCALE_FRACTION * cell_m * grid.n:
+        # Fewer than 15 cells per face: too coarse to measure any curvature.
+        return [np.zeros(grid.ncells, dtype=np.float32) for _ in scales_m]
     surface = np.asarray(surface_m, dtype=np.float64)
     out = []
     for s in scales_m:

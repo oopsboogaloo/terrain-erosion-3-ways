@@ -186,3 +186,29 @@ def test_textures_without_erosion_skip_flow_rules_and_can_be_switched_off(tmp_pa
     plain = _latest(tmp_path / "r")
     assert plain.name.endswith("plain") and not (plain / "outputs/colour.png").exists()
     assert not (plain / "previews/colour_equirect.png").exists()
+
+
+def test_tiny_grid_and_far_coast_rules(tmp_path: Path) -> None:
+    # N = 8: too coarse for curvature, which must not stop the run.
+    main(["testworld", "ring", str(tmp_path / "w"), "--width", "32"])
+    base = ["run", str(tmp_path / "w/world.toml"), "--runs-dir", str(tmp_path / "r"), "--quiet"]
+    assert main(base) in (0, 1)
+    first = _latest(tmp_path / "r")
+    assert (first / "outputs/colour.png").is_file()
+
+    # A rule reading coast distance far inland widens the measured range, not the terrain.
+    main(["testworld", "cap_equator", str(tmp_path / "c"), "--width", "128"])
+    cap = ["run", str(tmp_path / "c/world.toml"), "--runs-dir", str(tmp_path / "rc"), "--quiet"]
+    assert main([*cap, "--name", "a"]) == 0
+    near = _latest(tmp_path / "rc")
+    far = '[{name="inland", colour="#ff0000", where=[{map="coast_distance", ramp=[1500, 2500]}]}]'
+    assert main([*cap, "--name", "b", "--set", f"texture.rules={far}"]) == 0
+    wide = _latest(tmp_path / "rc")
+    km_near = _read_exr(near / "outputs/coast_distance.exr")
+    km_wide = _read_exr(wide / "outputs/coast_distance.exr")
+    assert km_near.max() < 500 and km_wide.max() > 2400
+    assert (near / "outputs/height_m.exr").read_bytes() == (
+        wide / "outputs/height_m.exr"
+    ).read_bytes()
+    red = np.array(Image.open(wide / "outputs/colour.png"))
+    assert tuple(red[km_wide > 2499][0]) == (255, 0, 0)

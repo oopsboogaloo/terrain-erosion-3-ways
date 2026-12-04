@@ -101,6 +101,12 @@ def test_curvature_of_a_trough_does_not_depend_on_its_direction() -> None:
         assert got == pytest.approx(-a * s**2, rel=0.03), az
 
 
+def test_grids_too_coarse_for_curvature_give_zero() -> None:
+    grid = Grid(8)  # 1.5 cells is wider than the largest window allowed
+    out = curvature(grid, np.arange(grid.ncells, dtype=float), [10_000.0, 40_000.0])
+    assert len(out) == 2 and not out[0].any() and not out[1].any()
+
+
 def test_gaussian_mean_limits() -> None:
     grid = Grid(16)
     v = np.zeros(grid.ncells)

@@ -181,7 +181,7 @@ is 1 below 30 and 0 above 120. Maps a rule can read:
 | `rivers` | 0 or 1 | Major rivers, as `mask_rivers.png`. |
 | `erosion` | m | Depth removed. |
 | `deposition` | m | Sediment laid down. |
-| `coast_distance` | km | Distance from the coast (negative in the sea). |
+| `coast_distance` | km | Distance from the coast (negative in the sea). Measured as far as the run's rules and settings need (at least 450 km with the defaults); `recolour` can't reach further than the run did. |
 | `latitude`, `abs_latitude` | degrees | −90…90, and 0…90 from the equator. |
 
 `globerode recolour RUN --config world.toml` applies edited rules to a

@@ -102,6 +102,11 @@ def write_textures(
         info["curvature"][name] = {"file": f"{name}.png", "metres_range": [-span, span]}
     write_exr(out_dir / "coast_distance.exr", maps["coast_distance"])
     out.paths.append(out_dir / "coast_distance.exr")
+    # Distances stop at the furthest any stage or rule of this run needed.
+    info["coast_distance"] = {
+        "file": "coast_distance.exr",
+        "max_km": float(np.abs(maps["coast_distance"]).max()),
+    }
     if "deposition" in maps:
         dmax = max(float(maps["deposition"].max()), 1e-9)
         out.paths.append(
@@ -216,6 +221,12 @@ def recolour(run_dir: Path, texture: TextureConfig) -> tuple[np.ndarray, dict[st
         raise ConfigError(
             f"texture.curvature_km differs from the run's ({', '.join(sorted(have))}); "
             "curvature maps are made by `globerode run`"
+        )
+    reach = metadata["texture"].get("coast_distance", {}).get("max_km")
+    if reach is not None and texture.coast_distance_reach_km() > reach + 1.0:
+        raise ConfigError(
+            f"a rule reads coast_distance up to {texture.coast_distance_reach_km():g} km but "
+            f"the run measured it only to {reach:.0f} km; this needs a new `globerode run`"
         )
     out_dir = run_dir / "outputs"
     for old in out_dir.glob("splat_*.png"):
