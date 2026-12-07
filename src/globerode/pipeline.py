@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 
 from globerode import __version__
-from globerode.blender import write_globe_script
+from globerode.blender import material_settings, write_globe_script
 from globerode.config import Config, dump_toml
 from globerode.erode.cascade import run_cascade
 from globerode.export import relock_coast, write_heights, write_mask_png8, write_mask_png16
@@ -258,6 +258,12 @@ def run(cfg: Config, run_dir: Path, quiet: bool = False) -> RunResult:
                 "roughness_png": (
                     f"outputs/{textures.roughness_file}" if textures.roughness_file else None
                 ),
+                "materials": (
+                    material_settings(textures.info["materials"])
+                    if cfg.blender.materials and textures.roughness_file
+                    else None
+                )
+                or None,
                 "radius_m": cfg.radius_m,
                 "exaggeration": cfg.blender.exaggeration,
                 "max_height_m": land_px_max,

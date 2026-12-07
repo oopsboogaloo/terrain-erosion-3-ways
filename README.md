@@ -128,6 +128,7 @@ overridden on the command line, e.g. `--set erode.k=1e-6 --set prep.sigma_km=150
 | `erode.river_threshold_km2` | 50 000 | Catchment area that counts as a river in the mask. |
 | `ocean.shelf_width_km`, `shelf_depth_m` | 80, −130 | Continental shelf. |
 | `blender.exaggeration` | 20 | Vertical exaggeration in the Blender scene. |
+| `blender.materials` | true | Mix a node group per material by the splat maps. |
 | `texture.enabled`, `texture.curvature_km` | true, [10, 40] | Colour and material maps; scales of the curvature maps. |
 | `texture.rules` | 10 starter rules | Colour rules, see below. |
 
@@ -219,14 +220,39 @@ branching ratio (these warn).
 `blender_globe.py` builds a globe with true displacement from the EXR
 (Cycles adaptive subdivision), the run's colour and roughness maps, the sea
 (the same surface held at sea level), a sun and an orthographic camera.
-For your own materials, mix them with the splat maps or drive shader nodes
-from the attribute maps.
+
+**Materials.** Each material named in the colour rules (`material = "rock"`)
+gets a node group, `globerode_rock`, and the script mixes the groups by the
+splat maps into one Principled BSDF. Where no material covers, the baked
+colour and roughness show. The starter groups keep the baked colour and add
+procedural detail and bump, so the globe looks like the colour map from far
+away. To use a real material, open the group and replace what is inside
+(for example with image textures); keep its sockets:
+
+| Socket | Direction | Meaning |
+|---|---|---|
+| Tint | in | baked colour at this point |
+| Roughness | in | baked roughness |
+| Position | in | point on the unit globe (for seamless 3D textures) |
+| Color, Roughness | out | the material's own |
+| Height | out | 0..1, used for bump |
+
+![Materials shown in false colour](docs/images/materials_8k_false_colour.jpg)
+
+*The 8K mini_earth run with each material group set to one flat colour, to
+show what the mixing covers: vegetation green, rock red, sand yellow, snow
+white, water blue (`--zoom 6`).*
+
+`blender.materials = false` (or `--no-materials` on `render`) keeps the plain
+baked look, which renders about twice as fast. `recolour` keeps the script's
+material list in step with the rules.
 
 ```sh
 blender -b -P runs/<run>/blender_globe.py -- --render globe.png --size 2048 --samples 64
 blender -b -P runs/<run>/blender_globe.py -- --save globe.blend     # open in Blender
 uv run globerode render runs/<run>                                   # same, via bpy
 uv run globerode render runs/<run> --exaggeration 40                 # other height scale
+uv run globerode render runs/<run> --zoom 6 --lon 20 --lat 25        # close-up
 ```
 
 `--exaggeration` (also on the script) overrides `blender.exaggeration` without

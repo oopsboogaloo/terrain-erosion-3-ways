@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import pprint
 import subprocess
 import sys
@@ -28,6 +29,14 @@ def write_globe_script(run_dir: Path, settings: dict[str, Any]) -> Path:
     return path
 
 
+def material_settings(materials: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """The script's ``materials`` setting from the ``texture.materials`` metadata entry."""
+    return {
+        name: {"file": f"outputs/{m['file']}", "channel": m["channel"]}
+        for name, m in materials.items()
+    }
+
+
 def read_globe_settings(run_dir: Path) -> dict[str, Any]:
     """The SETTINGS dict baked into a run's ``blender_globe.py``."""
     tree = ast.parse((run_dir / SCRIPT_NAME).read_text())
@@ -44,6 +53,22 @@ def read_globe_settings(run_dir: Path) -> dict[str, Any]:
     raise ConfigError(f"{run_dir / SCRIPT_NAME} has no SETTINGS")
 
 
+def refreshed_settings(run_dir: Path) -> dict[str, Any]:
+    """The run's script settings, completed for scripts written by older versions.
+
+    A script from before material mixing has no ``materials`` entry: take the
+    list from the run's metadata. An entry that is there (a list, or None when
+    the run turned mixing off) is kept.
+    """
+    settings = read_globe_settings(run_dir)
+    meta_path = run_dir / "metadata.json"
+    if "materials" not in settings and meta_path.exists():
+        materials = json.loads(meta_path.read_text()).get("texture", {}).get("materials")
+        has_maps = settings.get("colour_png") and settings.get("roughness_png")
+        settings["materials"] = material_settings(materials) if materials and has_maps else None
+    return settings
+
+
 def render(
     run_dir: Path,
     out: Path | None = None,
@@ -53,14 +78,20 @@ def render(
     lat: float = 20.0,
     timeout_s: float = 3600.0,
     exaggeration: float = 0.0,
+    zoom: float = 1.0,
+    materials: bool = True,
 ) -> dict[str, Any]:
-    """Render the run's globe headless with the ``bpy`` module (optional extra)."""
+    """Render the run's globe headless with the ``bpy`` module (optional extra).
+
+    ``materials=False`` turns material mixing off for this render; True keeps
+    the run's own setting (it cannot turn mixing on for a run made without it).
+    """
     script = run_dir / SCRIPT_NAME
     if not script.exists():
         raise ConfigError(f"{script} not found")
     # Refresh the script from the current template (keeping the run's settings)
     # so older runs get new options such as --exaggeration and render fixes.
-    write_globe_script(run_dir, read_globe_settings(run_dir))
+    write_globe_script(run_dir, refreshed_settings(run_dir))
     try:
         import bpy  # noqa: F401
     except ImportError:
@@ -84,6 +115,10 @@ def render(
         str(lat),
         "--exaggeration",
         str(exaggeration),
+        "--zoom",
+        str(zoom),
+        "--materials",
+        str(int(materials)),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
     if proc.returncode != 0 or not out.exists():

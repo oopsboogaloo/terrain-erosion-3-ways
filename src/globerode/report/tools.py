@@ -12,6 +12,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 from pydantic import ValidationError
 
+from globerode.blender import (
+    SCRIPT_NAME,
+    material_settings,
+    read_globe_settings,
+    write_globe_script,
+)
 from globerode.config import Config, ConfigError, apply_overrides, dump_toml, load_config
 from globerode.export import read_exr
 from globerode.report.report import STATE_FILE, RunState, build_report, write_previews, write_report
@@ -75,6 +81,11 @@ def recolour_run(
         raise ConfigError("invalid texture settings: " + "; ".join(lines)) from None
     colour, info = recolour(run_dir, cfg.texture)
     cfg_path.write_text(dump_toml(cfg))
+    if (run_dir / SCRIPT_NAME).exists():
+        # The materials may have changed: keep the globe script's list in step.
+        settings = read_globe_settings(run_dir)
+        mats = material_settings(info["materials"]) if cfg.blender.materials else None
+        write_globe_script(run_dir, settings | {"materials": mats or None})
     height_eq = read_exr(run_dir / "outputs" / "height_m.exr")
     (run_dir / "previews").mkdir(exist_ok=True)
     previews = P.write_colour_previews(run_dir / "previews", colour, height_eq, cfg.radius_m)

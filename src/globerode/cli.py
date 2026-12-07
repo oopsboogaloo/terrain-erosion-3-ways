@@ -76,6 +76,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ren.add_argument(
         "--exaggeration", type=float, default=0.0, help="vertical exaggeration (0 = run's setting)"
     )
+    p_ren.add_argument("--zoom", type=float, default=1.0, help="2 = see half as much of the globe")
+    p_ren.add_argument(
+        "--no-materials",
+        action="store_true",
+        help="baked colour only, no material mixing (default: the run's setting)",
+    )
 
     p_est = sub.add_parser("estimate", help="memory/disk estimate only")
     add_config_args(p_est)
@@ -127,6 +133,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.lon,
                     args.lat,
                     exaggeration=args.exaggeration,
+                    zoom=args.zoom,
+                    materials=not args.no_materials,
                 )
             )
             return EXIT_OK

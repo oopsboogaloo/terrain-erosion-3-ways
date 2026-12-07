@@ -14,6 +14,15 @@ Scene: a radius-1 UV sphere displaced by the height EXR (Cycles adaptive
 subdivision for renders, a Displace modifier for the viewport), the run's
 baked colour and roughness maps (or, without them, a hypsometric colour ramp
 with rivers), sea at sea level (same surface), a sun and a camera.
+
+Materials: when the run has material (splat) maps, each material named in the
+colour rules gets a node group ``globerode_<name>`` (inputs Tint, Roughness,
+Position; outputs Color, Roughness, Height). The groups are mixed by the splat
+maps into one Principled BSDF; where no material covers, the baked colour and
+roughness show. The starter groups keep the baked colour and add procedural
+detail and bump. To use a real material, replace the inside of its group
+(e.g. with image textures) and keep the sockets. ``--materials 0`` turns the
+mixing off.
 """
 
 import json
@@ -42,6 +51,8 @@ def _args():
         "lon": 0.0,
         "lat": 20.0,
         "exaggeration": 0.0,  # 0 = keep SETTINGS
+        "materials": 1,  # 0 = baked colour only, no material mixing
+        "zoom": 1.0,  # 2 = the camera sees half as much of the globe
     }
     i = 0
     while i < len(argv):
@@ -98,6 +109,169 @@ def _lonlat_uv(nodes, links):
     return comb.outputs["Vector"]
 
 
+# Starter look per material name: noise scale (features per globe radius),
+# noise detail, colour variation (+-), bump height (0..1). Others get "default".
+MATERIAL_PRESETS = {
+    "rock": (300.0, 8.0, 0.30, 1.0),
+    "vegetation": (500.0, 6.0, 0.22, 0.5),
+    "sand": (700.0, 3.0, 0.08, 0.15),
+    "snow": (250.0, 4.0, 0.04, 0.2),
+    "water": (0.0, 0.0, 0.0, 0.0),
+    "default": (400.0, 5.0, 0.15, 0.4),
+}
+BUMP_DISTANCE = 0.0015  # globe radii, for a material height of 1
+
+
+def _material_group(name):
+    """Node group for one material: Tint, Roughness, Position -> Color, Roughness, Height."""
+    scale, detail, variation, bump = MATERIAL_PRESETS.get(name, MATERIAL_PRESETS["default"])
+    group = bpy.data.node_groups.new("globerode_" + name, "ShaderNodeTree")
+    iface = group.interface
+    iface.new_socket("Tint", in_out="INPUT", socket_type="NodeSocketColor")
+    iface.new_socket("Roughness", in_out="INPUT", socket_type="NodeSocketFloat")
+    iface.new_socket("Position", in_out="INPUT", socket_type="NodeSocketVector")
+    iface.new_socket("Color", in_out="OUTPUT", socket_type="NodeSocketColor")
+    iface.new_socket("Roughness", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    iface.new_socket("Height", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    nodes, links = group.nodes, group.links
+    gin = nodes.new("NodeGroupInput")
+    gout = nodes.new("NodeGroupOutput")
+    links.new(gin.outputs["Roughness"], gout.inputs["Roughness"])
+    if scale <= 0:  # smooth material: baked colour, no detail
+        links.new(gin.outputs["Tint"], gout.inputs["Color"])
+        return group
+    noise = nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = scale
+    noise.inputs["Detail"].default_value = detail
+    links.new(gin.outputs["Position"], noise.inputs["Vector"])
+    gain = nodes.new("ShaderNodeMapRange")  # noise 0..1 -> brightness 1 -+ variation
+    gain.inputs["To Min"].default_value = 1.0 - variation
+    gain.inputs["To Max"].default_value = 1.0 + variation
+    links.new(noise.outputs[0], gain.inputs["Value"])
+    tint = nodes.new("ShaderNodeVectorMath")
+    tint.operation = "SCALE"
+    links.new(gin.outputs["Tint"], tint.inputs[0])
+    links.new(gain.outputs["Result"], tint.inputs["Scale"])
+    links.new(tint.outputs["Vector"], gout.inputs["Color"])
+    height = nodes.new("ShaderNodeMath")
+    height.operation = "MULTIPLY"
+    height.inputs[1].default_value = bump
+    links.new(noise.outputs[0], height.inputs[0])
+    links.new(height.outputs[0], gout.inputs["Height"])
+    return group
+
+
+def _mix_materials(nodes, links, s, uv, baked_colour, baked_roughness, bsdf):
+    """Mix the material groups by the splat maps into the BSDF.
+
+    colour = baked * (1 - sum of coverages) + sum of coverage * material colour,
+    and the same for roughness; height (for bump) has no baked part.
+    """
+    tc = nodes.new("ShaderNodeTexCoord")
+    channels = {}  # splat file -> Separate Color node
+    colour = rough = height = total = None
+    for name, where in s["materials"].items():
+        if where["file"] not in channels:
+            img = nodes.new("ShaderNodeTexImage")
+            img.image = _image(_path(where["file"]))
+            img.interpolation = "Linear"
+            img.extension = "REPEAT"
+            links.new(uv, img.inputs["Vector"])
+            sep = nodes.new("ShaderNodeSeparateColor")
+            links.new(img.outputs["Color"], sep.inputs[0])
+            channels[where["file"]] = sep
+        cover = channels[where["file"]].outputs["RGB".index(where["channel"])]
+        grp = nodes.new("ShaderNodeGroup")
+        grp.node_tree = _material_group(name)
+        grp.name = grp.label = name
+        links.new(baked_colour, grp.inputs["Tint"])
+        links.new(baked_roughness, grp.inputs["Roughness"])
+        links.new(tc.outputs["Object"], grp.inputs["Position"])
+
+        part = nodes.new("ShaderNodeVectorMath")
+        part.operation = "SCALE"
+        links.new(grp.outputs["Color"], part.inputs[0])
+        links.new(cover, part.inputs["Scale"])
+        if colour is None:
+            colour = part.outputs["Vector"]
+        else:
+            add = nodes.new("ShaderNodeVectorMath")
+            links.new(colour, add.inputs[0])
+            links.new(part.outputs["Vector"], add.inputs[1])
+            colour = add.outputs["Vector"]
+
+        def accumulate(value, cover, so_far):
+            node = nodes.new("ShaderNodeMath")
+            node.operation = "MULTIPLY_ADD"  # value * cover + so_far
+            links.new(value, node.inputs[0])
+            links.new(cover, node.inputs[1])
+            if so_far is None:
+                node.inputs[2].default_value = 0.0
+            else:
+                links.new(so_far, node.inputs[2])
+            return node.outputs[0]
+
+        rough = accumulate(grp.outputs["Roughness"], cover, rough)
+        height = accumulate(grp.outputs["Height"], cover, height)
+        if total is None:
+            total = cover
+        else:
+            both = nodes.new("ShaderNodeMath")
+            links.new(total, both.inputs[0])
+            links.new(cover, both.inputs[1])
+            total = both.outputs[0]
+
+    # Coverages are rounded to 8 bits one by one, so their sum can pass 1 by a
+    # few 255ths: scale the material parts back so the weights sum to 1 at most.
+    over = nodes.new("ShaderNodeMath")
+    over.operation = "MAXIMUM"
+    over.inputs[1].default_value = 1.0
+    links.new(total, over.inputs[0])
+    norm = nodes.new("ShaderNodeMath")
+    norm.operation = "DIVIDE"
+    norm.inputs[0].default_value = 1.0
+    links.new(over.outputs[0], norm.inputs[1])
+    scaled = nodes.new("ShaderNodeVectorMath")
+    scaled.operation = "SCALE"
+    links.new(colour, scaled.inputs[0])
+    links.new(norm.outputs[0], scaled.inputs["Scale"])
+    colour = scaled.outputs["Vector"]
+    for_rough = nodes.new("ShaderNodeMath")
+    for_rough.operation = "MULTIPLY"
+    links.new(rough, for_rough.inputs[0])
+    links.new(norm.outputs[0], for_rough.inputs[1])
+    rough = for_rough.outputs[0]
+    for_height = nodes.new("ShaderNodeMath")
+    for_height.operation = "MULTIPLY"
+    links.new(height, for_height.inputs[0])
+    links.new(norm.outputs[0], for_height.inputs[1])
+    height = for_height.outputs[0]
+
+    rest = nodes.new("ShaderNodeMath")  # share left to the baked maps
+    rest.operation = "SUBTRACT"
+    rest.use_clamp = True
+    rest.inputs[0].default_value = 1.0
+    links.new(total, rest.inputs[1])
+    base = nodes.new("ShaderNodeVectorMath")
+    base.operation = "SCALE"
+    links.new(baked_colour, base.inputs[0])
+    links.new(rest.outputs[0], base.inputs["Scale"])
+    final = nodes.new("ShaderNodeVectorMath")
+    links.new(base.outputs["Vector"], final.inputs[0])
+    links.new(colour, final.inputs[1])
+    links.new(final.outputs["Vector"], bsdf.inputs["Base Color"])
+    final_rough = nodes.new("ShaderNodeMath")
+    final_rough.operation = "MULTIPLY_ADD"
+    links.new(baked_roughness, final_rough.inputs[0])
+    links.new(rest.outputs[0], final_rough.inputs[1])
+    links.new(rough, final_rough.inputs[2])
+    links.new(final_rough.outputs[0], bsdf.inputs["Roughness"])
+    bump = nodes.new("ShaderNodeBump")
+    bump.inputs["Distance"].default_value = BUMP_DISTANCE
+    links.new(height, bump.inputs["Height"])
+    links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+
 def _land_material(s):
     mat = bpy.data.materials.new("globerode_land")
     mat.use_nodes = True
@@ -143,6 +317,10 @@ def _land_material(s):
             rgh.extension = "REPEAT"
             links.new(uv, rgh.inputs["Vector"])
             links.new(rgh.outputs["Color"], bsdf.inputs["Roughness"])
+            if s.get("materials"):
+                _mix_materials(
+                    nodes, links, s, uv, col.outputs["Color"], rgh.outputs["Color"], bsdf
+                )
         return mat, tex.image
 
     rng = nodes.new("ShaderNodeMapRange")
@@ -248,7 +426,7 @@ def build_scene(s):
 
     cam = bpy.data.cameras.new("camera")
     cam.type = "ORTHO"
-    cam.ortho_scale = 2.5  # the globe (diameter 2) fills 80% of the frame
+    cam.ortho_scale = 2.5 / s.get("zoom", 1.0)  # the globe (diameter 2) fills 80% of the frame
     cam_obj = bpy.data.objects.new("camera", cam)
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
@@ -282,6 +460,10 @@ def main():
     settings = dict(SETTINGS)
     if opts["exaggeration"] > 0:
         settings["exaggeration"] = opts["exaggeration"]
+    if not opts["materials"]:
+        settings["materials"] = None
+    if opts["zoom"] > 0:
+        settings["zoom"] = opts["zoom"]
     cam, sun = build_scene(settings)
     aim(cam, sun, opts["lon"], opts["lat"])
     if opts["save"]:
