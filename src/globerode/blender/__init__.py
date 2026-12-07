@@ -28,6 +28,14 @@ def write_globe_script(run_dir: Path, settings: dict[str, Any]) -> Path:
     return path
 
 
+def material_settings(materials: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """The script's ``materials`` setting from the ``texture.materials`` metadata entry."""
+    return {
+        name: {"file": f"outputs/{m['file']}", "channel": m["channel"]}
+        for name, m in materials.items()
+    }
+
+
 def read_globe_settings(run_dir: Path) -> dict[str, Any]:
     """The SETTINGS dict baked into a run's ``blender_globe.py``."""
     tree = ast.parse((run_dir / SCRIPT_NAME).read_text())
@@ -53,6 +61,8 @@ def render(
     lat: float = 20.0,
     timeout_s: float = 3600.0,
     exaggeration: float = 0.0,
+    zoom: float = 1.0,
+    materials: bool = True,
 ) -> dict[str, Any]:
     """Render the run's globe headless with the ``bpy`` module (optional extra)."""
     script = run_dir / SCRIPT_NAME
@@ -84,6 +94,10 @@ def render(
         str(lat),
         "--exaggeration",
         str(exaggeration),
+        "--zoom",
+        str(zoom),
+        "--materials",
+        str(int(materials)),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
     if proc.returncode != 0 or not out.exists():

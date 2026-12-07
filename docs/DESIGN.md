@@ -606,6 +606,16 @@ All 8-bit PNG, small enough to view (≤ 1024 px):
   from config, the baked `colour.png` and `roughness.png` as base colour and
   roughness (or, without them, a height colour ramp with rivers), sea drawn
   on the same surface at sea level (D35), sun and camera.
+- Material mixing (D41): with splat maps and `blender.materials`, one node
+  group per material (`globerode_<name>`; in: Tint, Roughness, Position;
+  out: Color, Roughness, Height). Base colour = baked × (1 − Σ coverage) +
+  Σ coverage × group colour; roughness the same; Σ coverage × height feeds
+  a Bump node. The starter groups scale the baked colour by 3D noise in
+  object space (no seams) and output the noise as height; "water" passes
+  the baked values through. Users replace a group's inside to use real
+  materials. Test: a world whose baked colour is all grey, with the "water"
+  group made blue and the "rock" group (in the second splat file) red, must
+  render with no grey left; with mixing off it must render grey.
 - `globerode render` runs it headless through `bpy` (optional extra
   `globerode[blender]`). Cycles CPU, low samples. It writes `render.png`.
 - Test: render a 256 px image of a test world. Check it isn't blank, the

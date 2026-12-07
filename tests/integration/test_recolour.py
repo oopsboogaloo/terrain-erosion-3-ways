@@ -80,6 +80,14 @@ def test_same_rules_give_the_same_picture_then_new_rules_apply(
     assert not (run / "outputs/splat_2.png").exists()
     outputs = json.loads((run / "summary.json").read_text())["outputs"]
     assert "outputs/splat_1.png" in outputs and "outputs/splat_2.png" not in outputs
+    # The Blender script mixes the new materials.
+    from globerode.blender import read_globe_settings
+
+    assert read_globe_settings(run)["materials"] == {
+        "water": {"file": "outputs/splat_1.png", "channel": "R"},
+        "soil": {"file": "outputs/splat_1.png", "channel": "G"},
+        "rock": {"file": "outputs/splat_1.png", "channel": "B"},
+    }
     assert (run / "outputs/height_m.exr").read_bytes() == height  # terrain untouched
     assert (run / "previews/colour_equirect.png").is_file()
 

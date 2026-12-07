@@ -269,6 +269,9 @@ class ReportConfig(_Strict):
 
 class BlenderConfig(_Strict):
     exaggeration: float = Field(20.0, gt=0, description="vertical exaggeration in renders")
+    materials: bool = Field(
+        True, description="mix a node group per material by the splat maps in the globe script"
+    )
 
 
 # --- texture maps (SPEC §12.2, DESIGN §9.4) -------------------------------------------------

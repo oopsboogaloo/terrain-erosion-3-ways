@@ -687,8 +687,9 @@ D36–D40).
 - Differences from the text above: splat maps carry three materials each
   in R, G, B (no alpha channel, D37); the colour map is 8-bit only; latitude
   is available to rules but not written as a file.
-- Still open: cube-face versions (with cube export, v4); a Blender node
-  setup that mixes real materials from the splat maps; a lake mask.
+- 2026-12-07: the Blender script mixes one node group per material by the
+  splat maps (DESIGN §12.3, D41).
+- Still open: cube-face versions (with cube export, v4); a lake mask.
 
 ## 13. Performance targets
 
