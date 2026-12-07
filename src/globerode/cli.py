@@ -78,7 +78,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ren.add_argument("--zoom", type=float, default=1.0, help="2 = see half as much of the globe")
     p_ren.add_argument(
-        "--no-materials", action="store_true", help="baked colour only, no material mixing"
+        "--no-materials",
+        action="store_true",
+        help="baked colour only, no material mixing (default: the run's setting)",
     )
 
     p_est = sub.add_parser("estimate", help="memory/disk estimate only")

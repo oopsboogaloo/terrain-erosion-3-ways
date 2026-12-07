@@ -247,7 +247,7 @@ def test_script_accepts_exaggeration_override(tmp_path: Path) -> None:
 
 
 def test_render_refreshes_old_scripts_keeping_settings(tmp_path: Path) -> None:
-    from globerode.blender import read_globe_settings, write_globe_script
+    from globerode.blender import read_globe_settings, refreshed_settings, write_globe_script
 
     run = _run(tmp_path)
     before = read_globe_settings(run)
@@ -256,6 +256,21 @@ def test_render_refreshes_old_scripts_keeping_settings(tmp_path: Path) -> None:
     old = script.read_text().replace('"exaggeration": 0.0,  # 0 = keep SETTINGS', "")
     script.write_text(old)
     assert "keep SETTINGS" not in script.read_text()
-    write_globe_script(run, read_globe_settings(run))  # what render() does first
+    write_globe_script(run, refreshed_settings(run))  # what render() does first
     assert read_globe_settings(run) == before
     assert "keep SETTINGS" in script.read_text()
+
+
+def test_render_gives_older_runs_their_materials(tmp_path: Path) -> None:
+    from globerode.blender import read_globe_settings, refreshed_settings, write_globe_script
+
+    run = _run(tmp_path)
+    full = read_globe_settings(run)
+    assert full["materials"]
+    # A script from before material mixing: no "materials" entry at all.
+    write_globe_script(run, {k: v for k, v in full.items() if k != "materials"})
+    assert "materials" not in read_globe_settings(run)
+    assert refreshed_settings(run) == full
+    # A run that turned mixing off keeps it off.
+    write_globe_script(run, full | {"materials": None})
+    assert refreshed_settings(run)["materials"] is None

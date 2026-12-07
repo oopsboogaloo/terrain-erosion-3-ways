@@ -221,6 +221,32 @@ def _mix_materials(nodes, links, s, uv, baked_colour, baked_roughness, bsdf):
             links.new(cover, both.inputs[1])
             total = both.outputs[0]
 
+    # Coverages are rounded to 8 bits one by one, so their sum can pass 1 by a
+    # few 255ths: scale the material parts back so the weights sum to 1 at most.
+    over = nodes.new("ShaderNodeMath")
+    over.operation = "MAXIMUM"
+    over.inputs[1].default_value = 1.0
+    links.new(total, over.inputs[0])
+    norm = nodes.new("ShaderNodeMath")
+    norm.operation = "DIVIDE"
+    norm.inputs[0].default_value = 1.0
+    links.new(over.outputs[0], norm.inputs[1])
+    scaled = nodes.new("ShaderNodeVectorMath")
+    scaled.operation = "SCALE"
+    links.new(colour, scaled.inputs[0])
+    links.new(norm.outputs[0], scaled.inputs["Scale"])
+    colour = scaled.outputs["Vector"]
+    for_rough = nodes.new("ShaderNodeMath")
+    for_rough.operation = "MULTIPLY"
+    links.new(rough, for_rough.inputs[0])
+    links.new(norm.outputs[0], for_rough.inputs[1])
+    rough = for_rough.outputs[0]
+    for_height = nodes.new("ShaderNodeMath")
+    for_height.operation = "MULTIPLY"
+    links.new(height, for_height.inputs[0])
+    links.new(norm.outputs[0], for_height.inputs[1])
+    height = for_height.outputs[0]
+
     rest = nodes.new("ShaderNodeMath")  # share left to the baked maps
     rest.operation = "SUBTRACT"
     rest.use_clamp = True
